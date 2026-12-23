@@ -17,6 +17,11 @@ ALARMS_PATH = Path(__file__).with_name("alarms.json")
 
 def _read_alarms():
     records = store.load(ALARMS_PATH)
+    _validate_records(records)
+    return records
+
+
+def _validate_records(records):
     for record in records:
         if not isinstance(record, dict) or not all(
             isinstance(record.get(key), str) for key in ("id", "label", "fire_at")
@@ -26,7 +31,6 @@ def _read_alarms():
             datetime.fromisoformat(record["fire_at"])
         except ValueError as exc:
             raise ValueError("alarm file contains an invalid fire time") from exc
-    return records
 
 
 def _add(args):
@@ -34,9 +38,14 @@ def _add(args):
     fire_at = alarm.next_fire(args.time, now)
     if not args.label:
         raise ValueError("add requires --label LABEL")
-    records = _read_alarms()
-    records.append({"id": uuid4().hex[:8], "label": args.label, "fire_at": fire_at.isoformat()})
-    store.save(ALARMS_PATH, records)
+    record = {"id": uuid4().hex[:8], "label": args.label, "fire_at": fire_at.isoformat()}
+
+    def add_record(records):
+        _validate_records(records)
+        records.append(record)
+        return True
+
+    store.update(ALARMS_PATH, add_record)
     print(f"Added {args.label!r} for {fire_at:%Y-%m-%d %H:%M}.")
 
 
@@ -51,11 +60,15 @@ def _list(_args):
 
 
 def _remove(args):
-    records = _read_alarms()
-    remaining = [record for record in records if record["id"] != args.id]
-    if len(remaining) == len(records):
-        raise ValueError(f"no alarm with id {args.id!r}")
-    store.save(ALARMS_PATH, remaining)
+    def remove_record(records):
+        _validate_records(records)
+        remaining = [record for record in records if record["id"] != args.id]
+        if len(remaining) == len(records):
+            raise ValueError(f"no alarm with id {args.id!r}")
+        records[:] = remaining
+        return True
+
+    store.update(ALARMS_PATH, remove_record)
     print(f"Removed alarm {args.id}.")
 
 
@@ -79,30 +92,55 @@ def _run(_args):
                 upcoming.append((fire_at, record))
 
         if missed:
-            # Reload before saving so records added while this process waited
-            # are retained.
-            latest = _read_alarms()
-            store.save(ALARMS_PATH, [r for r in latest if r["id"] not in missed])
+            missed_times = {
+                record["id"]: record["fire_at"]
+                for record in records
+                if record["id"] in missed
+            }
+
+            def remove_missed(latest):
+                _validate_records(latest)
+                kept = [
+                    item for item in latest
+                    if not (
+                        item["id"] in missed_times
+                        and item["fire_at"] == missed_times[item["id"]]
+                    )
+                ]
+                changed = len(kept) != len(latest)
+                latest[:] = kept
+                return changed
+
+            store.update(ALARMS_PATH, remove_missed)
             continue
 
         if upcoming:
             fire_at, record = min(upcoming, key=lambda pair: pair[0])
             if alarm.status(fire_at, now) == "due":
                 action = ringer.ring(record["label"])
-                # Ringing can last 30 seconds. Merge the result into a fresh
-                # read so alarms added during that time are not overwritten.
-                latest = _read_alarms()
-                if any(item["id"] == record["id"] for item in latest):
+                outcome = {"changed": False, "snoozed_until": None}
+
+                def apply_ring_result(latest):
+                    _validate_records(latest)
+                    current = next(
+                        (item for item in latest if item["id"] == record["id"]), None
+                    )
+                    if current is None or current["fire_at"] != record["fire_at"]:
+                        return False
                     if action == "s":
                         new_fire = alarm.snooze(datetime.now())
-                        for item in latest:
-                            if item["id"] == record["id"]:
-                                item["fire_at"] = new_fire.isoformat()
-                        store.save(ALARMS_PATH, latest)
-                        print(f"Snoozed until {new_fire:%Y-%m-%d %H:%M:%S}.")
+                        current["fire_at"] = new_fire.isoformat()
+                        outcome["snoozed_until"] = new_fire
                     else:
-                        store.save(ALARMS_PATH, [item for item in latest if item["id"] != record["id"]])
-                        print("Alarm stopped and removed.")
+                        latest.remove(current)
+                    outcome["changed"] = True
+                    return True
+
+                store.update(ALARMS_PATH, apply_ring_result)
+                if outcome["snoozed_until"] is not None:
+                    print(f"Snoozed until {outcome['snoozed_until']:%Y-%m-%d %H:%M:%S}.")
+                elif outcome["changed"]:
+                    print("Alarm stopped and removed.")
                 continue
         time.sleep(1)
 

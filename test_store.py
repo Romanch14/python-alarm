@@ -1,9 +1,22 @@
-import json
+import multiprocessing
 import tempfile
 import unittest
 from pathlib import Path
 
 from store import load, save
+
+
+def _append_concurrently(path, worker_id, count):
+    from store import update
+
+    for number in range(count):
+        record = {"id": f"{worker_id}-{number}"}
+
+        def append_record(alarms):
+            alarms.append(record)
+            return True
+
+        update(path, append_record)
 
 
 class StoreTests(unittest.TestCase):
@@ -40,6 +53,26 @@ class StoreTests(unittest.TestCase):
             load(self.path)
 
         self.assertEqual(self.path.read_bytes(), original)
+
+    def test_concurrent_updates_preserve_every_alarm(self):
+        worker_count = 3
+        alarms_per_worker = 8
+        workers = [
+            multiprocessing.Process(
+                target=_append_concurrently,
+                args=(str(self.path), worker_id, alarms_per_worker),
+            )
+            for worker_id in range(worker_count)
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(15)
+
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertTrue(all(worker.exitcode == 0 for worker in workers))
+        alarms = load(self.path)
+        self.assertEqual(len(alarms), worker_count * alarms_per_worker)
 
 
 if __name__ == "__main__":
