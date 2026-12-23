@@ -1,1 +1,5 @@
 ﻿__pycache__/
+
+alarms.json
+alarms.tmp
+alarms.json.lock

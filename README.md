@@ -7,7 +7,7 @@
 
 ## Scope
 
-Manage one-shot alarms in a local JSON file. Each alarm uses a 24-hour `HH:MM` time and a label. A time already passed today is scheduled for tomorrow. The runner checks every second, starts the next upcoming alarm, and marks alarms more than five minutes late as missed. During ringing, press **S** to snooze for five minutes or **Q** to stop. Ringing stops automatically after 30 seconds.
+Manage one-shot alarms in a local JSON file. Each alarm uses a 24-hour `HH:MM` time and a label. A time already passed today is scheduled for tomorrow. The runner checks every second, starts the next upcoming alarm, and removes alarms more than five minutes late without ringing them. During ringing, press **S** to snooze for five minutes or **Q** to stop. Ringing stops automatically after 30 seconds.
 
 ## Run
 
