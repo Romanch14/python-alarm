@@ -12,7 +12,9 @@ def load(path):
     """
     file_path = Path(path)
     try:
-        with file_path.open("r", encoding="utf-8") as file:
+        # utf-8-sig accepts ordinary UTF-8 and strips a leading BOM written by
+        # tools such as Windows PowerShell's Set-Content.
+        with file_path.open("r", encoding="utf-8-sig") as file:
             alarms = json.load(file)
     except FileNotFoundError:
         return []
